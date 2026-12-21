@@ -24,7 +24,7 @@ public class Comment {
     private String content;
 
     @Column(nullable = false)
-    private boolean anonymous;
+    private String replyToName;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "post_id", nullable = false)

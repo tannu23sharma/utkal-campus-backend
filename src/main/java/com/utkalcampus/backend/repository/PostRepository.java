@@ -23,4 +23,5 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             @Param("department") String department,
             @Param("category") PostCategory category
     );
+    List<Post> findByAuthorIdOrderByCreatedAtDesc(Long authorId);
 }

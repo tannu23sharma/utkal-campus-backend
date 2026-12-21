@@ -34,4 +34,5 @@ public interface AcademicResourceRepository extends JpaRepository<AcademicResour
             @Param("semester") Integer semester,
             @Param("search") String search
     );
+    List<AcademicResource> findByUploadedByIdOrderByCreatedAtDesc(Long uploadedById);
 }

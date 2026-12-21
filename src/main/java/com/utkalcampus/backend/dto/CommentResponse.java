@@ -6,8 +6,8 @@ import java.util.List;
 public record CommentResponse(
         Long id,
         String content,
-        boolean anonymous,
         String authorName,
+        String replyToName,
         Long parentCommentId,
         List<CommentResponse> replies,
         LocalDateTime createdAt

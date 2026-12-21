@@ -22,6 +22,7 @@ import java.util.Map;
 @RequestMapping("/api/posts")
 public class PostController {
 
+    private final NotificationRepository notificationRepository;
     private final PostRepository postRepository;
     private final PostLikeRepository postLikeRepository;
     private final CommentRepository commentRepository;
@@ -31,12 +32,14 @@ public class PostController {
             PostRepository postRepository,
             PostLikeRepository postLikeRepository,
             CommentRepository commentRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            NotificationRepository notificationRepository
     ) {
         this.postRepository = postRepository;
         this.postLikeRepository = postLikeRepository;
         this.commentRepository = commentRepository;
         this.userRepository = userRepository;
+        this.notificationRepository = notificationRepository;
     }
 
     private User getCurrentUser(Authentication auth) {
@@ -45,7 +48,6 @@ public class PostController {
     }
 
     // 1. Create a Post
-    // 1. Create a Post (supports optional image upload for Lost & Found)
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<PostResponse> createPost(
             @RequestParam("title") String title,
@@ -164,6 +166,7 @@ public class PostController {
 
     // 5. Add a Reply/Comment to a Post
     @PostMapping("/{postId}/comments")
+    @Transactional
     public ResponseEntity<CommentResponse> addComment(
             @PathVariable Long postId,
             @Valid @RequestBody CreateCommentRequest req,
@@ -174,30 +177,59 @@ public class PostController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
 
         Comment parentComment = null;
+        String replyToName = null;
+        Long notifyRecipientId = null;
+
         if (req.parentCommentId() != null) {
             Comment target = commentRepository.findById(req.parentCommentId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Parent comment not found"));
             if (!target.getPost().getId().equals(postId)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Comment does not belong to this post");
             }
+            replyToName = target.getAuthor().getFullName();
+            notifyRecipientId = target.getAuthor().getId();
             parentComment = (target.getParentComment() != null) ? target.getParentComment() : target;
+        } else {
+            notifyRecipientId = post.getAuthor().getId();
         }
+
         Comment comment = Comment.builder()
                 .content(req.content().trim())
-                .anonymous(req.anonymous())
+                .replyToName(replyToName)
                 .post(post)
+                .parentComment(parentComment)
                 .author(currentUser)
                 .build();
 
         Comment saved = commentRepository.save(comment);
+
+        if (notifyRecipientId != null && !notifyRecipientId.equals(currentUser.getId())) {
+            final String finalReplyToName = replyToName;
+            userRepository.findById(notifyRecipientId).ifPresent(recipient -> {
+                String action = (finalReplyToName != null)
+                        ? " replied to your comment on \""
+                        : " commented on your post \"";
+                String msg = currentUser.getFullName() + action + post.getTitle() + "\"";
+                if (msg.length() > 250) {
+                    msg = msg.substring(0, 247) + "...";
+                }
+                notificationRepository.save(Notification.builder()
+                        .recipient(recipient)
+                        .message(msg)
+                        .postId(post.getId())
+                        .build());
+            });
+        }
+
         return ResponseEntity.status(HttpStatus.CREATED).body(toCommentResponse(saved, List.of()));
     }
+
     private CommentResponse toCommentResponse(Comment c, List<CommentResponse> replies) {
         return new CommentResponse(
                 c.getId(),
                 c.getContent(),
-                c.isAnonymous(),
-                c.isAnonymous() ? "Anonymous Student" : c.getAuthor().getFullName(),
+                c.getAuthor().getFullName(),
+                c.getReplyToName(),
                 c.getParentComment() != null ? c.getParentComment().getId() : null,
                 replies,
                 c.getCreatedAt()
