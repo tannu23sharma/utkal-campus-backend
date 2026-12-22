@@ -9,6 +9,7 @@ public record CommentResponse(
         String authorName,
         String replyToName,
         Long parentCommentId,
+        boolean isAuthor,
         List<CommentResponse> replies,
         LocalDateTime createdAt
 ) {

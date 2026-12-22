@@ -63,6 +63,7 @@ public class ProfileController {
                 .toList();
         return new UserProfileResponse(
                 user.getId(),
+                user.getCampusId(),
                 user.getFullName(),
                 user.getEmail(),
                 user.getDepartment(),

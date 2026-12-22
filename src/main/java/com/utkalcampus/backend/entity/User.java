@@ -41,4 +41,15 @@ public class User {
     @Builder.Default
     @Column(nullable = false)
     private boolean profileCompleted = true;
+
+    @Column(unique = true)
+    private String campusId;
+
+    @PrePersist
+    public void generateCampusId(){
+        if(this.campusId == null){
+            int num = 100000 + new java.security.SecureRandom().nextInt(900000);
+            this.campusId = "UTK-" + num;
+        }
+    }
 }

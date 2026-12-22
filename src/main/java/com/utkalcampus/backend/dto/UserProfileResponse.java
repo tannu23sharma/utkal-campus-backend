@@ -5,6 +5,7 @@ import java.util.List;
 
 public record UserProfileResponse(
         Long id,
+        String campusId,
         String fullName,
         String email,
         String department,

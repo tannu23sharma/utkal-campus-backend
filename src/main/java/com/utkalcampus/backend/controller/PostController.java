@@ -110,12 +110,19 @@ public class PostController {
     public List<PostResponse> getFeed(
             @RequestParam(defaultValue = "GLOBAL") PostVisibility visibility,
             @RequestParam(required = false) PostCategory category,
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "ALL") String timeframe,
             Authentication auth
     ) {
         User currentUser = getCurrentUser(auth);
         String deptFilter = (visibility == PostVisibility.DEPARTMENT) ? currentUser.getDepartment() : null;
-
-        return postRepository.findFeedPosts(visibility, deptFilter, category)
+        String trimmedSearch = (search != null) ? search.trim() : null;
+        java.time.LocalDateTime since = switch (timeframe.toUpperCase()) {
+            case "WEEK" -> java.time.LocalDateTime.now().minusWeeks(1);
+            case "MONTH" -> java.time.LocalDateTime.now().minusMonths(1);
+            default -> null;
+        };
+        return postRepository.findFeedPosts(visibility, deptFilter, category, trimmedSearch, since)
                 .stream()
                 .map(post -> toPostResponse(post, currentUser))
                 .toList();
@@ -144,9 +151,9 @@ public class PostController {
 
     // 4. Get Replies/Comments for a Post
     @GetMapping("/{postId}/comments")
-    public List<CommentResponse> getComments(@PathVariable Long postId) {
+    public List<CommentResponse> getComments(Authentication auth, @PathVariable Long postId) {
         List<Comment> allComments = commentRepository.findByPostIdOrderByCreatedAtAsc(postId);
-
+        User currentUser = getCurrentUser(auth);
         var repliesByParentId = allComments.stream()
                 .filter(c -> c.getParentComment() != null)
                 .collect(java.util.stream.Collectors.groupingBy(c -> c.getParentComment().getId()));
@@ -157,9 +164,9 @@ public class PostController {
                     List<CommentResponse> childDtos = repliesByParentId
                             .getOrDefault(parent.getId(), List.of())
                             .stream()
-                            .map(reply -> toCommentResponse(reply, List.of()))
+                            .map(reply -> toCommentResponse(reply, List.of(), currentUser))
                             .toList();
-                    return toCommentResponse(parent, childDtos);
+                    return toCommentResponse(parent, childDtos, currentUser);
                 })
                 .toList();
     }
@@ -221,20 +228,41 @@ public class PostController {
             });
         }
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(toCommentResponse(saved, List.of()));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toCommentResponse(saved, List.of(), currentUser));
     }
 
-    private CommentResponse toCommentResponse(Comment c, List<CommentResponse> replies) {
+    private CommentResponse toCommentResponse(Comment c, List<CommentResponse> replies, User currentUser) {
+        boolean isAuthor = currentUser != null && c.getAuthor().getId().equals(currentUser.getId());
         return new CommentResponse(
                 c.getId(),
                 c.getContent(),
                 c.getAuthor().getFullName(),
                 c.getReplyToName(),
                 c.getParentComment() != null ? c.getParentComment().getId() : null,
+                isAuthor,
                 replies,
                 c.getCreatedAt()
         );
     }
+    @DeleteMapping("/comments/{commentId}")
+    @Transactional
+    public ResponseEntity<?> deleteComment(@PathVariable Long commentId, Authentication auth) {
+        User currentUser = getCurrentUser(auth);
+        Comment comment = commentRepository.findById(commentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Comment not found"));
+
+        if (!comment.getAuthor().getId().equals(currentUser.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can delete this comment");
+        }
+
+        // Delete nested replies first if this is a top-level comment
+        List<Comment> children = commentRepository.findByParentCommentId(commentId);
+        commentRepository.deleteAll(children);
+        commentRepository.delete(comment);
+
+        return ResponseEntity.noContent().build();
+    }
+
     // 6. Mark Lost & Found Post as RESOLVED (Author only)
     @PatchMapping("/{postId}/resolve")
     public PostResponse markResolved(@PathVariable Long postId, Authentication auth) {
@@ -269,6 +297,26 @@ public class PostController {
         postRepository.delete(post);
 
         return ResponseEntity.noContent().build();
+    }
+    // 8. Edit Own Post (Author only)
+    @PutMapping("/{postId}")
+    public PostResponse updatePost(
+            @PathVariable Long postId,
+            @Valid @RequestBody UpdatePostRequest req,
+            Authentication auth
+    ) {
+        User currentUser = getCurrentUser(auth);
+        Post post = postRepository.findById(postId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
+
+        if (!post.getAuthor().getId().equals(currentUser.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the author can edit this post");
+        }
+
+        post.setTitle(req.title().trim());
+        post.setContent(req.content().trim());
+
+        return toPostResponse(postRepository.save(post), currentUser);
     }
 
     private PostResponse toPostResponse(Post post, User currentUser) {
